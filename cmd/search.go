@@ -24,7 +24,7 @@ func newSearchCmd(client *akhq.Client) *cobra.Command {
 	}
 	f := searchCmd.Flags()
 	f.StringVar(&params.After, "after", "", "resume search after this key")
-	f.Int32Var(&params.Partition, "partition", 0, "partition to search")
+	f.IntVar(&params.Partition, "partition", 0, "partition to search")
 	f.StringVar(&params.Sort, "sort", "", "OLDEST or NEWEST")
 	f.StringVar(&params.Timestamp, "timestamp", "", "search from this timestamp")
 	f.StringVar(&params.SearchByKey, "search-by-key", "", "filter by message key")

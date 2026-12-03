@@ -4,22 +4,16 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/tcurvelo/akhq-cli/cmd"
 )
 
-// fakeAKHQ serves hand-written fixtures and records each request URI.
-type fakeAKHQ struct {
-	*httptest.Server
-	requests []string
-}
-
-func newFakeAKHQ(t *testing.T, routes map[string]string) *fakeAKHQ {
+// newFakeAKHQ serves hand-written fixtures; an unknown URI gets a 404.
+func newFakeAKHQ(t *testing.T, routes map[string]string) *httptest.Server {
 	t.Helper()
-	f := &fakeAKHQ{}
-	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.requests = append(f.requests, r.Method+" "+r.RequestURI)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/login" {
 			http.SetCookie(w, &http.Cookie{Name: "JWT", Value: "test-token"})
 			return
@@ -35,11 +29,11 @@ func newFakeAKHQ(t *testing.T, routes map[string]string) *fakeAKHQ {
 		}
 		_, _ = w.Write([]byte(body))
 	}))
-	t.Cleanup(f.Close)
-	return f
+	t.Cleanup(srv.Close)
+	return srv
 }
 
-func run(t *testing.T, akhq *fakeAKHQ, args ...string) (stdout, stderr string, err error) {
+func run(t *testing.T, akhq *httptest.Server, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	env := map[string]string{
 		"AKHQ_URL":     akhq.URL,
@@ -89,6 +83,43 @@ func TestGroupsEscapesTopicName(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if want := "7\n10\n"; stdout != want {
-		t.Errorf("stdout = %q, want %q (requests: %v)", stdout, want, akhq.requests)
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestFailureWritesNothingToStdout(t *testing.T) {
+	akhq := newFakeAKHQ(t, nil)
+
+	stdout, _, err := run(t, akhq, "groups")
+
+	if err == nil {
+		t.Fatal("expected an error for missing topic argument")
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+}
+
+func TestGroupsMissingOffsetsIsAnError(t *testing.T) {
+	akhq := newFakeAKHQ(t, map[string]string{
+		"/api/local/topic/orders/groups": `[{"id": "billing", "offsets": null}]`,
+	})
+
+	stdout, _, _ := run(t, akhq, "groups", "orders")
+
+	if !strings.Contains(stdout, `group "billing" has no offsets`) {
+		t.Errorf("stdout = %q, want a no-offsets error", stdout)
+	}
+}
+
+func TestGroupsAcceptsFractionalLag(t *testing.T) {
+	akhq := newFakeAKHQ(t, map[string]string{
+		"/api/local/topic/orders/groups": `[{"id": "g", "offsets": [{"offsetLag": 3.0}, {"offsetLag": 1e1}]}]`,
+	})
+
+	stdout, _, _ := run(t, akhq, "groups", "orders")
+
+	if want := "13\n"; stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 }

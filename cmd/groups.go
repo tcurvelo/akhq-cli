@@ -24,7 +24,7 @@ func newGroupsCmd(client *akhq.Client) *cobra.Command {
 				var offsetLag int64
 				for _, p := range group.Offsets {
 					if p.OffsetLag != nil {
-						offsetLag += *p.OffsetLag
+						offsetLag += int64(*p.OffsetLag)
 					}
 				}
 				_, _ = fmt.Fprintln(out, offsetLag)

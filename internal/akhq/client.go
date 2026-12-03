@@ -34,14 +34,9 @@ func New(baseURL, cluster string, insecure bool) *Client {
 	}
 }
 
-type loginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
-}
-
 // Login returns the JWT from the login response, or "" if there is none.
 func (c *Client) Login(user, pass string) (string, error) {
-	body, err := json.Marshal(loginRequest{Username: user, Password: pass})
+	body, err := json.Marshal(map[string]string{"username": user, "password": pass})
 	if err != nil {
 		return "", err
 	}
@@ -59,23 +54,32 @@ func (c *Client) Login(user, pass string) (string, error) {
 }
 
 type ConsumerGroup struct {
+	ID      string            `json:"id"`
 	Offsets []PartitionOffset `json:"offsets"`
 }
 
 type PartitionOffset struct {
-	OffsetLag *int64 `json:"offsetLag"` // nil when the group never committed on this partition
+	OffsetLag *float64 `json:"offsetLag"` // nil when the group never committed on this partition; float64 accepts 3.0 and 1e3
 }
 
 // TopicGroups returns the consumer groups of a topic with per-partition offset lag.
 func (c *Client) TopicGroups(topic string) ([]ConsumerGroup, error) {
 	var groups []ConsumerGroup
 	err := c.get(c.topicPath(topic, "groups"), &groups)
-	return groups, err
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range groups {
+		if g.Offsets == nil {
+			return nil, fmt.Errorf("group %q has no offsets", g.ID)
+		}
+	}
+	return groups, nil
 }
 
 type SearchParams struct {
 	After               string
-	Partition           int32
+	Partition           int
 	Sort                string // OLDEST or NEWEST
 	Timestamp           string
 	SearchByKey         string
@@ -88,7 +92,7 @@ type SearchParams struct {
 // shortcut: result is untyped because the response shape is unconfirmed (maybe SSE); type it in #8.
 func (c *Client) Search(topic string, p SearchParams) (any, error) {
 	q := url.Values{}
-	q.Set("partition", strconv.Itoa(int(p.Partition)))
+	q.Set("partition", strconv.Itoa(p.Partition))
 	for key, val := range map[string]string{
 		"after":               p.After,
 		"sort":                p.Sort,

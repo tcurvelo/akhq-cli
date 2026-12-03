@@ -14,8 +14,9 @@ func NewRootCmd(args []string, getenv func(string) string, stdout, stderr io.Wri
 	client := &akhq.Client{} // configured in PersistentPreRunE, shared with subcommands
 
 	root := &cobra.Command{
-		Use:   "akhq-cli",
-		Short: "Query an AKHQ instance from the command line",
+		Use:          "akhq-cli",
+		Short:        "Query an AKHQ instance from the command line",
+		SilenceUsage: true, // usage text must not reach stdout (cobra prints it to the out writer)
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			insecure, _ := strconv.ParseBool(getenv("AKHQ_INSECURE"))
 			*client = *akhq.New(getenv("AKHQ_URL"), getenv("AKHQ_CLUSTER"), insecure)
@@ -29,6 +30,9 @@ func NewRootCmd(args []string, getenv func(string) string, stdout, stderr io.Wri
 			}
 			return nil
 		},
+	}
+	if args == nil {
+		args = []string{} // nil makes cobra fall back to os.Args
 	}
 	root.SetArgs(args)
 	root.SetOut(stdout)
