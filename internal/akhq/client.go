@@ -5,10 +5,13 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 type Client struct {
@@ -16,12 +19,14 @@ type Client struct {
 	Cluster string
 	Token   string // JWT sent as a cookie; set by the caller or from Login
 	HTTP    *http.Client
+	Backoff time.Duration // base sleep between retries of transport errors
 }
 
 func New(baseURL, cluster string, insecure bool) *Client {
 	return &Client{
 		BaseURL: baseURL,
 		Cluster: cluster,
+		Backoff: 5 * time.Second,
 		HTTP: &http.Client{
 			Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: insecure},
@@ -123,8 +128,77 @@ func (c *Client) get(rawURL string, out any) error {
 	req.AddCookie(&http.Cookie{Name: "JWT", Value: c.Token})
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		return &transportError{err}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return fmt.Errorf("%s: %s", resp.Status, msg)
+	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// getRetry retries transport errors (TLS resets under load); HTTP errors fail at once.
+func (c *Client) getRetry(rawURL string, out any) error {
+	var err error
+	for try := 1; try <= 3; try++ {
+		var te *transportError
+		if err = c.get(rawURL, out); !errors.As(err, &te) {
+			return err
+		}
+		time.Sleep(time.Duration(try) * c.Backoff)
+	}
+	return err
+}
+
+type transportError struct{ error }
+
+// Partitions returns the partition ids of a topic.
+func (c *Client) Partitions(topic string) ([]int, error) {
+	var parts []struct {
+		ID int `json:"id"`
+	}
+	if err := c.get(c.topicPath(topic, "partitions"), &parts); err != nil {
+		return nil, err
+	}
+	ids := make([]int, len(parts))
+	for i, p := range parts {
+		ids[i] = p.ID
+	}
+	return ids, nil
+}
+
+type Record struct {
+	Partition int    `json:"partition"`
+	Offset    int64  `json:"offset"`
+	Value     string `json:"value"` // JSON text for Avro/JSON topics
+}
+
+// Records calls fn for every record of one partition from timestamp (RFC3339) on,
+// following the server's paging links. contains is a server-side substring match on the value.
+func (c *Client) Records(topic string, partition int, timestamp, contains string, fn func(Record) error) error {
+	q := url.Values{"partition": {strconv.Itoa(partition)}, "timestamp": {timestamp}}
+	if contains != "" {
+		q.Set("searchByValue", contains)
+	}
+	next := "/api/" + url.PathEscape(c.Cluster) + "/topic/" + url.PathEscape(topic) + "/data?" + q.Encode()
+	for next != "" {
+		var page struct {
+			Results []Record `json:"results"`
+			After   string   `json:"after"`
+		}
+		if err := c.getRetry(c.BaseURL+next, &page); err != nil {
+			return err
+		}
+		for _, r := range page.Results {
+			if err := fn(r); err != nil {
+				return err
+			}
+		}
+		if len(page.Results) == 0 {
+			return nil
+		}
+		next = page.After
+	}
+	return nil
 }
