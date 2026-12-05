@@ -25,6 +25,8 @@ Set via environment variables: `AKHQ_URL`, `AKHQ_CLUSTER`, and either `AKHQ_TOKE
 ```sh
 akhq-cli groups <topic>   # total offset lag per consumer group
 akhq-cli search <topic> --search-by-key <key>
+akhq-cli token            # log in and print AKHQ_TOKEN=<jwt>; use: export $(akhq-cli token)
+akhq-cli count <topic> --since 24h --where status=delinquent --missing dunning_date   # count matching messages
 ```
 
 ## Development
@@ -36,5 +38,5 @@ make build test lint
 ## TODO
 
 - [ ] [sampler] Authenticate first, then reuse the token
-- [ ] [akhq] Add command for authenticating only
+- [x] [akhq] Add command for authenticating only
 - [ ] [sampler] Get all consumer groups in a same request

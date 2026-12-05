@@ -37,6 +37,6 @@ func NewRootCmd(args []string, getenv func(string) string, stdout, stderr io.Wri
 	root.SetArgs(args)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.AddCommand(newGroupsCmd(client), newSearchCmd(client))
+	root.AddCommand(newGroupsCmd(client), newSearchCmd(client), newTokenCmd(client), newCountCmd(client))
 	return root
 }
