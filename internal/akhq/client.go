@@ -3,6 +3,7 @@ package akhq
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -121,7 +122,11 @@ func (c *Client) topicPath(topic, rest string) string {
 }
 
 func (c *Client) get(rawURL string, out any) error {
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	return c.getCtx(context.Background(), rawURL, out)
+}
+
+func (c *Client) getCtx(ctx context.Context, rawURL string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
 	}
@@ -139,14 +144,18 @@ func (c *Client) get(rawURL string, out any) error {
 }
 
 // getRetry retries transport errors (TLS resets under load); HTTP errors fail at once.
-func (c *Client) getRetry(rawURL string, out any) error {
+func (c *Client) getRetry(ctx context.Context, rawURL string, out any) error {
 	var err error
 	for try := 1; try <= 3; try++ {
 		var te *transportError
-		if err = c.get(rawURL, out); !errors.As(err, &te) {
+		if err = c.getCtx(ctx, rawURL, out); !errors.As(err, &te) || ctx.Err() != nil {
 			return err
 		}
-		time.Sleep(time.Duration(try) * c.Backoff)
+		select {
+		case <-time.After(time.Duration(try) * c.Backoff):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	return err
 }
@@ -176,7 +185,7 @@ type Record struct {
 
 // Records calls fn for every record of one partition from timestamp (RFC3339) on,
 // following the server's paging links. contains is a server-side substring match on the value.
-func (c *Client) Records(topic string, partition int, timestamp, contains string, fn func(Record) error) error {
+func (c *Client) Records(ctx context.Context, topic string, partition int, timestamp, contains string, fn func(Record) error) error {
 	q := url.Values{"partition": {strconv.Itoa(partition)}, "timestamp": {timestamp}}
 	if contains != "" {
 		q.Set("searchByValue", contains)
@@ -187,7 +196,7 @@ func (c *Client) Records(topic string, partition int, timestamp, contains string
 			Results []Record `json:"results"`
 			After   string   `json:"after"`
 		}
-		if err := c.getRetry(c.BaseURL+next, &page); err != nil {
+		if err := c.getRetry(ctx, c.BaseURL+next, &page); err != nil {
 			return err
 		}
 		for _, r := range page.Results {
